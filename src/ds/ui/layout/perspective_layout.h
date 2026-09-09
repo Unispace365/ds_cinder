@@ -55,7 +55,7 @@ namespace ds { namespace ui {
 		virtual void			drawClient(const ci::mat4& transformMatrix, const ds::DrawParams& drawParams) override;
 		virtual ds::ui::Sprite* getHit(const ci::vec3& point) override;
 
-		void updateCam(const ci::mat4& transform);
+		void updateCam(const ci::mat4& transform, bool updateHitViewport);
 
 	  private:
 		ci::CameraPersp mCam;

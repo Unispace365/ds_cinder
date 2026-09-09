@@ -30,7 +30,7 @@ namespace ds { namespace ui {
 		}
 	}
 
-	void PerspectiveLayout::updateCam(const ci::mat4& transform) {
+	void PerspectiveLayout::updateCam(const ci::mat4& transform, const bool updateHitViewport) {
 		auto dst = glm::vec2(mEngine.getDstRect().getWidth(), mEngine.getDstRect().getHeight());
 		auto src = glm::vec2(mEngine.getSrcRect().getWidth(), mEngine.getSrcRect().getHeight());
 		mScaleW	 = dst.x / src.x;
@@ -48,13 +48,22 @@ namespace ds { namespace ui {
 
 		mCam.setWorldUp(ci::vec3(0.0f, 1.0f, 0.0f));
 
-		// Needs to be in screeen space,
-		auto gp	  = ci::vec2(getGlobalPosition());
-		mViewport = ci::Rectf(gp, gp + ci::vec2(getSize() * getScale()));
+		const auto totalTransform = transform * getTransform();
+		const auto topLeft		  = ci::vec2(totalTransform * ci::vec4(0.f, 0.f, 0.f, 1.f));
+		const auto topRight		  = ci::vec2(totalTransform * ci::vec4(getWidth(), 0.f, 0.f, 1.f));
+		const auto bottomLeft	  = ci::vec2(totalTransform * ci::vec4(0.f, getHeight(), 0.f, 1.f));
+		const auto bottomRight	  = ci::vec2(totalTransform * ci::vec4(getWidth(), getHeight(), 0.f, 1.f));
+		const auto viewportMin	  = glm::min(glm::min(topLeft, topRight), glm::min(bottomLeft, bottomRight));
+		const auto viewportMax	  = glm::max(glm::max(topLeft, topRight), glm::max(bottomLeft, bottomRight));
+		const auto renderViewport = ci::Rectf(viewportMin, viewportMax);
+
+		if (updateHitViewport) {
+			mViewport = renderViewport;
+		}
 
 		// In clip space :)
-		mVpSize = ci::vec2(getWidth(), getHeight()) * ci::vec2(mScaleW, mScaleH);
-		mVpPos	= ci::vec2(getGlobalPosition()) * ci::vec2(mScaleW, mScaleH);
+		mVpSize = ci::vec2(renderViewport.getSize()) * ci::vec2(mScaleW, mScaleH);
+		mVpPos	= ci::vec2(renderViewport.getUpperLeft()) * ci::vec2(mScaleW, mScaleH);
 		mVpPos -= mEngine.getSrcRect().getUpperLeft() * ci::vec2(mScaleW, mScaleH);
 		mVpPos.y = static_cast<int>(dst.y - (mVpPos.y + mVpSize.y));
 	}
@@ -65,7 +74,7 @@ namespace ds { namespace ui {
 			return;
 		}
 
-		updateCam(transformMatrix);
+		updateCam(transformMatrix, !drawParams.mAlternativeRender);
 
 		ci::gl::ScopedMatrices scm;
 		ci::gl::ScopedViewport svp(mVpPos, mVpSize);

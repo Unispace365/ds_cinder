@@ -334,18 +334,36 @@ void Sprite::drawLocalClientInternal(const ci::mat4& totalTransformation, const 
 	}
 
 
+	DrawParams dParams = drawParams;
 	if (!mIsRenderFinalToTexture &&
 		(mSpriteFlags & CLIP_F) != 0) { // Clipping is implicit when rendering to an FBO, only set clipping if we aren't
-		const ci::Rectf& clippingBounds = getClippingBounds(drawParams.mClippingParent);
-		clip_plane::enableClipping(clippingBounds.getX1(), clippingBounds.getY1(), clippingBounds.getX2(),
-								   clippingBounds.getY2());
+		if (drawParams.mAlternativeRender) {
+			const auto topLeft	   = ci::vec2(totalTransformation * ci::vec4(0.f, 0.f, 0.f, 1.f));
+			const auto topRight	   = ci::vec2(totalTransformation * ci::vec4(getWidth(), 0.f, 0.f, 1.f));
+			const auto bottomLeft  = ci::vec2(totalTransformation * ci::vec4(0.f, getHeight(), 0.f, 1.f));
+			const auto bottomRight = ci::vec2(totalTransformation * ci::vec4(getWidth(), getHeight(), 0.f, 1.f));
+			const auto boundsMin   = glm::min(glm::min(topLeft, topRight), glm::min(bottomLeft, bottomRight));
+			const auto boundsMax   = glm::max(glm::max(topLeft, topRight), glm::max(bottomLeft, bottomRight));
+			ci::Rectf  alternativeClippingBounds(boundsMin, boundsMax);
+			if (drawParams.mHasAlternativeClipBounds) {
+				alternativeClippingBounds.clipBy(drawParams.mAlternativeClipBounds);
+			}
+
+			dParams.mAlternativeClipBounds	  = alternativeClippingBounds;
+			dParams.mHasAlternativeClipBounds = true;
+			clip_plane::enableClipping(alternativeClippingBounds.getX1(), alternativeClippingBounds.getY1(),
+									   alternativeClippingBounds.getX2(), alternativeClippingBounds.getY2());
+		} else {
+			const ci::Rectf& clippingBounds = getClippingBounds(drawParams.mClippingParent);
+			clip_plane::enableClipping(clippingBounds.getX1(), clippingBounds.getY1(), clippingBounds.getX2(),
+									   clippingBounds.getY2());
+		}
 	}
 
 	ci::gl::popModelMatrix();
 	DS_REPORT_GL_ERRORS();
 
 
-	DrawParams dParams = drawParams;
 	dParams.mParentOpacity *= getOpacity(); // Use getOpacity() to allow sprites to override this behavior.
 
 	if ((mSpriteFlags & DRAW_SORTED_F) == 0) {
@@ -1875,9 +1893,8 @@ void Sprite::computeClippingBounds(ds::ui::Sprite* clippingParent) {
 		/// if there's a "top" sprite that we're calculating based off of, use that as 0,0 for position calculations
 		/// this is intended for drawing clipped sprites into fbo's
 		if (clippingParent) {
-			auto	  parentGlobalPos = clippingParent->getGlobalPosition();
-			ci::vec3  tl			  = localToGlobal(ci::vec3(0.0f, 0.0f, 0.0f)) - parentGlobalPos;
-			ci::vec3  br			  = localToGlobal(ci::vec3(getWidth(), getHeight(), 0.0f)) - parentGlobalPos;
+			ci::vec3  tl = clippingParent->globalToLocal(localToGlobal(ci::vec3(0.0f, 0.0f, 0.0f)));
+			ci::vec3  br = clippingParent->globalToLocal(localToGlobal(ci::vec3(getWidth(), getHeight(), 0.0f)));
 			ci::Rectf clippingRect(tl.x, tl.y, br.x, br.y);
 
 			// first find the outermost clipped window and use it as our reference
@@ -1891,12 +1908,13 @@ void Sprite::computeClippingBounds(ds::ui::Sprite* clippingParent) {
 
 			if (outerClippedSprite) {
 				curSprite = mParent;
-				while (curSprite) {
+				while (curSprite && curSprite != clippingParent) {
 					if (curSprite->getClipping()) {
-						float	  ww = curSprite->getWidth();
-						float	  wh = curSprite->getHeight();
-						ci::vec3  tl = curSprite->localToGlobal(ci::vec3(0.0f, 0.0f, 0.0f)) - parentGlobalPos;
-						ci::vec3  br = curSprite->localToGlobal(ci::vec3(ww, wh, 0.0f)) - parentGlobalPos;
+						float	 ww = curSprite->getWidth();
+						float	 wh = curSprite->getHeight();
+						ci::vec3 tl =
+							clippingParent->globalToLocal(curSprite->localToGlobal(ci::vec3(0.0f, 0.0f, 0.0f)));
+						ci::vec3  br = clippingParent->globalToLocal(curSprite->localToGlobal(ci::vec3(ww, wh, 0.0f)));
 						ci::Rectf outerRect(tl.x, tl.y, br.x, br.y);
 						clippingRect.clipBy(outerRect);
 					}
