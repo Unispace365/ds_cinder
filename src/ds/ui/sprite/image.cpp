@@ -565,7 +565,7 @@ void Image::onBuildRenderBatch() {
 	auto drawRect = mDrawRect.mOrthoRect;
 	if (getPerspective()) drawRect = mDrawRect.mPerspRect;
 	if (mCornerRadius > 0.0f) {
-		const auto theGeom = geom::RoundedRect(drawRect, mCornerRadius * (1.f / getGlobalTransform()[0][0]));
+		const auto theGeom = geom::RoundedRect(drawRect, mCornerRadius * mGlobalScale);
 		if (mRenderBatch) {
 			mRenderBatch->replaceVboMesh(ci::gl::VboMesh::create(theGeom));
 		} else {

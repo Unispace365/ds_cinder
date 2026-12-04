@@ -506,11 +506,9 @@ void Sprite::drawLocalServer() {
 
 void Sprite::buildRenderBatch() {
 	if (mCornerRadius != 0.f) {
-		auto globalScale	= getGlobalTransform()[0][0];
-		if (globalScale <= std::numeric_limits<float>::epsilon()) {
-			globalScale = std::numeric_limits<float>::epsilon();
-		}
-		auto newGlobalScale = std::min(1.f / getGlobalTransform()[0][0], 1000.f);
+		// Use the length of the transformed X axis so rotation preserves the corner radius.
+		const float globalScale = glm::length(ci::vec3(getGlobalTransform()[0]));
+		const float newGlobalScale = 1.f / std::max(globalScale, 0.001f);
 		if (newGlobalScale != mGlobalScale) {
 			mGlobalScale = newGlobalScale;
 			mNeedsBatchUpdate = true;
