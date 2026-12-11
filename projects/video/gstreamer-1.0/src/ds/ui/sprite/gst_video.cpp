@@ -230,19 +230,18 @@ GstVideo::GstVideo(SpriteEngine& engine)
 }
 
 GstVideo::~GstVideo() {
-	
-	// -- moved mGstreamerWrapper to shared_ptr
-	//if (mGstreamerWrapper) {
-	//	delete mGstreamerWrapper;
-	//	mGstreamerWrapper = nullptr;
-	//}
-	if (mPrimaryStreams.find(mFilename) != mPrimaryStreams.end()) {
-		if (mPrimaryStreams.at(mFilename) == this) {
-			mPrimaryStreams.erase(mFilename);
-		}
-	}
+	unregisterPrimaryStream();
 	NUM_VIDEOS--;
 	DS_LOG_VERBOSE(4, "Removing a video, number: " << NUM_VIDEOS);
+}
+
+void GstVideo::unregisterPrimaryStream() {
+	const auto it = mPrimaryStreams.find(mFilename);
+	if (it != mPrimaryStreams.end() && it->second == this) {
+		DS_LOG_INFO("[Stream] Primary released sprite=" << this << " wrapper=" << mGstreamerWrapper.get());
+		mPrimaryStreams.erase(it);
+	}
+	mIsPrimaryStream = true;
 }
 
 void GstVideo::generateAudioBuffer(bool enableAudioBuffer) {
@@ -355,6 +354,7 @@ void GstVideo::updateVideoTexture() {
 		if (mPrimaryStreams.find(mFilename) == mPrimaryStreams.end()) {
 			mPrimaryStreams[mFilename] = this;
 			mIsPrimaryStream		   = true;
+			DS_LOG_INFO("[Stream] Promoted sprite=" << this << " wrapper=" << mGstreamerWrapper.get());
 		}
 	}
 
@@ -651,6 +651,7 @@ void GstVideo::doLoadVideo(const std::string& filename, const std::string& porta
 
 		CACHE.getValues(filename, type, videoWidth, videoHeight, mCachedDuration, colorSpace);
 
+		unregisterPrimaryStream();
 		mFilename		  = filename;
 		mPortableFilename = portable_filename;
 
@@ -808,20 +809,22 @@ void GstVideo::startStream(const std::string& streamingPipeline, const float vid
 	}
 
 	//check if we already have a stream for this pipeline.
+	if (streamingPipeline != mFilename) unregisterPrimaryStream();
 	auto primaryStreamItr = mPrimaryStreams.find(streamingPipeline);
 	if (usePrimary && primaryStreamItr != mPrimaryStreams.end()) {
-		DS_LOG_WARNING_M(
-			"GstVideo::startStream aborting starting streaming because a stream already exists for this pipeline.",
-			GSTREAMER_LOG);
-		mGstreamerWrapper  = primaryStreamItr->second->mGstreamerWrapper;
+		const auto* primary = primaryStreamItr->second;
+		if (primary == this) return;
+		DS_LOG_INFO("[Stream] Sharing primary=" << primary << " sprite=" << this
+					<< " wrapper=" << primary->mGstreamerWrapper.get());
+		mGstreamerWrapper  = primary->mGstreamerWrapper;
 		mUsePrimaryTexture = true;
 		mIsPrimaryStream   = false;
 		mStreaming		   = true;
 		mDrawable		   = true;
 		mFilename		   = streamingPipeline;
 		mPortableFilename  = streamingPipeline;
-		mVideoSize.x	   = (int)floorf(videoWidth);
-		mVideoSize.y	   = (int)floorf(videoHeight);
+		// A promoted viewer will upload frames from this same negotiated stream.
+		mVideoSize		   = primary->mVideoSize;
 		mColorType		   = ColorType::kColorTypeShaderTransform;
 		
 		std::string name("yuv_colorspace_conversion");
@@ -835,7 +838,7 @@ void GstVideo::startStream(const std::string& streamingPipeline, const float vid
 		uniform.applyTo(mSpriteShader.getShader());
 
 		mNeedsBatchUpdate = true;
-		setSizeAll(videoWidth, videoHeight, mDepth);
+		setSizeAll(static_cast<float>(mVideoSize.x), static_cast<float>(mVideoSize.y), mDepth);
 		setStatus(Status::STATUS_PLAYING);
 
 		ci::gl::Texture::Format fmt;
@@ -871,6 +874,7 @@ void GstVideo::startStream(const std::string& streamingPipeline, const float vid
 
 	mDrawable		  = false;
 	mStreaming		  = true;
+	mIsPrimaryStream  = true;
 	mFilename		  = streamingPipeline;
 	mPortableFilename = streamingPipeline;
 	mVideoSize.x	  = (int)floorf(videoWidth);
@@ -931,6 +935,8 @@ void GstVideo::startStream(const std::string& streamingPipeline, const float vid
 		mFrameTexture = ci::gl::Texture::create(static_cast<int>(getWidth()), static_cast<int>(getHeight()), fmt);
 	}
 	mPrimaryStreams[mFilename] = this;
+	DS_LOG_INFO("[Stream] Opened primary=" << this << " wrapper=" << mGstreamerWrapper.get()
+				<< " size=" << mVideoSize.x << "x" << mVideoSize.y);
 }
 
 void GstVideo::parseLaunch(const std::string& fullPipeline, const int videoWidth, const int videoHeight,
@@ -952,6 +958,7 @@ void GstVideo::parseLaunch(const std::string& fullPipeline, const int videoWidth
 		}
 	}
 
+	unregisterPrimaryStream();
 	mStreaming		  = false;
 	mNeedsBatchUpdate = true;
 	mDrawable		  = false;
@@ -1202,6 +1209,7 @@ void GstVideo::setStreamingLatency(const uint64_t latencyNs) {
 }
 
 void GstVideo::unloadVideo(const bool clearFrame) {
+	unregisterPrimaryStream();
 	mGstreamerWrapper->stop();
 	mGstreamerWrapper->close();
 	mFilename.clear();

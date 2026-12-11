@@ -721,17 +721,29 @@ bool GStreamerWrapper::openStream(const std::string& streamingPipeline, const in
 		// Init main pipeline --> playbin
 		mGstPipeline = gst_parse_launch(streamingPipeline.c_str(), &error);
 
-		mGstVideoSink	  = gst_bin_get_by_name(GST_BIN(mGstPipeline), "appsink0");
-		mGstVolumeElement = gst_bin_get_by_name(GST_BIN(mGstPipeline), "volume0");
+		if (error || !GST_IS_BIN(mGstPipeline)) {
+			DS_LOG_WARNING("[Stream] Capture pipeline creation failed: " << (error ? error->message : "missing bin"));
+			g_clear_error(&error);
+			gst_clear_object(&mGstPipeline);
+			return false;
+		}
+		auto* sink = gst_bin_get_by_name(GST_BIN(mGstPipeline), "appsink0");
+		if (!GST_IS_APP_SINK(sink)) {
+			DS_LOG_WARNING("[Stream] Capture pipeline requires an appsink named appsink0");
+			gst_clear_object(&sink);
+			gst_clear_object(&mGstPipeline);
+			return false;
+		}
+		mGstVideoSink = sink;
 		GstCaps* caps = gst_caps_new_simple("video/x-raw", "format", G_TYPE_STRING, "I420", "width", G_TYPE_INT, mWidth,
 											"height", G_TYPE_INT, mHeight, NULL);
 
 
 		gst_app_sink_set_caps(GST_APP_SINK(mGstVideoSink), caps);
 
-		if (error) {
-			DS_LOG_WARNING("Streaming pipeline error: " << error->message);
-		}
+		gst_caps_unref(caps);
+		// The parsed bin owns the sink for the lifetime of this pipeline.
+		gst_object_unref(sink);
 	}
 
 
@@ -1032,7 +1044,9 @@ void GStreamerWrapper::update() {
 		// 2 seconds at 60fps, should prolly move to a timed situation
 		if (mStreamRestartCount > 120) {
 			mStreamNeedsRestart = false;
-			openStream(mStreamPipeline, mWidth, mHeight, mStreamingLatency);
+			DS_LOG_INFO("[Stream] Reopening wrapper=" << this << " size=" << mWidth << "x" << mHeight);
+			const bool opened = openStream(mStreamPipeline, mWidth, mHeight, mStreamingLatency);
+			DS_LOG_INFO("[Stream] Reopen result wrapper=" << this << " opened=" << opened);
 		}
 	}
 }
@@ -1626,7 +1640,7 @@ void GStreamerWrapper::setAudioDevicePan(ds::GstAudioDevice& theDevice) {
 
 void GStreamerWrapper::handleGStMessage() {
 	if (mGstBus) {
-		while (gst_bus_have_pending(mGstBus)) {
+		while (mGstBus && gst_bus_have_pending(mGstBus)) {
 			mGstMessage = gst_bus_pop(mGstBus);
 
 			if (mGstMessage) {
@@ -1648,14 +1662,18 @@ void GStreamerWrapper::handleGStMessage() {
 					GError* err;
 					gchar*	debug;
 					gst_message_parse_warning(mGstMessage, &err, &debug);
-					DS_LOG_WARNING("Gst warning: " << err->message << " " << debug);
+					DS_LOG_WARNING("Gst warning: " << err->message << " " << (debug ? debug : ""));
+					g_error_free(err);
+					g_free(debug);
 				} break;
 				case GST_MESSAGE_INFO: {
 					GError* err;
 					gchar*	debug;
 					gst_message_parse_info(mGstMessage, &err, &debug);
 
-					DS_LOG_VERBOSE(2, "Gst info: " << err->message << " " << debug);
+					DS_LOG_VERBOSE(2, "Gst info: " << err->message << " " << (debug ? debug : ""));
+					g_error_free(err);
+					g_free(debug);
 
 				} break;
 
@@ -1666,7 +1684,7 @@ void GStreamerWrapper::handleGStMessage() {
 
 					std::stringstream errorMessage;
 					errorMessage << "Video playback error: the element \""
-								 << gst_element_get_name(GST_MESSAGE_SRC(mGstMessage))
+								 << GST_OBJECT_NAME(GST_MESSAGE_SRC(mGstMessage))
 								 << "\" reported: " << err->message;
 
 					std::string errorMessageStr = errorMessage.str();

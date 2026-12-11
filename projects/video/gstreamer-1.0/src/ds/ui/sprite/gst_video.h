@@ -272,6 +272,7 @@ class GstVideo : public Sprite {
 	std::shared_ptr<gstwrapper::GStreamerWrapper> mGstreamerWrapper;
 
   private:
+	void unregisterPrimaryStream();
 	// filename is the absolute path to the file.
 	// portable_filename is the CMS-relative path, so apps installed under different
 	// user accounts and to different CMS locations can interoperate.
